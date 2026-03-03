@@ -74,19 +74,25 @@
     if (isDevMode) {
       console.log("Dev mode restored from localStorage! 🚀");
     }
-
-    // Set up the bridge between native app and web UI
-    window.finicky = {
-      sendMessage: (msg: any) => {
-        window.webkit?.messageHandlers?.finicky?.postMessage(
-          JSON.stringify(msg)
-        );
-      },
-      receiveMessage: handleMessage,
-    };
-
-    // Listen for path changes
   });
+
+  // Capture any messages buffered by the WKUserScript stub before Svelte loaded.
+  const _preloadQueue: any[] = window.finicky._queue ?? [];
+
+  // Replace the stub with the real implementation.
+  window.finicky = {
+    sendMessage: (msg: any) => {
+      window.webkit?.messageHandlers?.finicky?.postMessage(
+        JSON.stringify(msg)
+      );
+    },
+    receiveMessage: handleMessage,
+  };
+
+  // Drain messages that arrived before the Svelte app was ready.
+  for (const msg of _preloadQueue) {
+    handleMessage(msg);
+  }
 </script>
 
 <Router>
