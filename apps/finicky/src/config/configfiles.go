@@ -263,7 +263,14 @@ func (cfw *ConfigFileWatcher) StartWatching() error {
 				}
 			}
 
+			// The config may have appeared before the folders were watched, in
+			// which case no event is coming for it.
 			detectedCreation := false
+			if path, err := cfw.GetConfigPath(false); err == nil {
+				detectedCreation = true
+				cfw.handleConfigFileEvent(fsnotify.Event{Name: path, Op: fsnotify.Create})
+			}
+
 			for !detectedCreation {
 				select {
 				case event, ok := <-cfw.watcher.Events:
@@ -288,17 +295,7 @@ func (cfw *ConfigFileWatcher) StartWatching() error {
 						}
 
 						detectedCreation = true
-
-						err := cfw.handleConfigFileEvent(event)
-						if err != nil {
-							return err
-						}
-
-						for folder := range uniqueFolders {
-							if err := cfw.watcher.Remove(folder); err != nil {
-								slog.Debug("Error removing watch on folder", "folder", folder, "error", err)
-							}
-						}
+						cfw.handleConfigFileEvent(event)
 					}
 
 				case err, ok := <-cfw.watcher.Errors:
@@ -306,6 +303,12 @@ func (cfw *ConfigFileWatcher) StartWatching() error {
 						return fmt.Errorf("watcher closed")
 					}
 					slog.Debug("error:", "error", err)
+				}
+			}
+
+			for folder := range uniqueFolders {
+				if err := cfw.watcher.Remove(folder); err != nil {
+					slog.Debug("Error removing watch on folder", "folder", folder, "error", err)
 				}
 			}
 
@@ -319,10 +322,7 @@ func (cfw *ConfigFileWatcher) StartWatching() error {
 				if !ok {
 					return fmt.Errorf("watcher closed")
 				}
-				err := cfw.handleConfigFileEvent(event)
-				if err != nil {
-					return err
-				}
+				cfw.handleConfigFileEvent(event)
 			case err, ok := <-cfw.watcher.Errors:
 				if !ok {
 					return fmt.Errorf("watcher closed")
@@ -336,12 +336,11 @@ func (cfw *ConfigFileWatcher) StartWatching() error {
 }
 
 // handleConfigFileEvent processes configuration file events and takes appropriate actions
-// Returns an error if the configuration file was removed
-func (cfw *ConfigFileWatcher) handleConfigFileEvent(event fsnotify.Event) error {
+func (cfw *ConfigFileWatcher) handleConfigFileEvent(event fsnotify.Event) {
 	// Ignore CHMOD-only events (permission changes) as they don't affect config content
 	// Note: Some editors may send CHMOD along with WRITE, so we only ignore pure CHMOD
 	if event.Op == fsnotify.Chmod {
-		return nil
+		return
 	}
 
 	if event.Has(fsnotify.Create) {
@@ -358,11 +357,8 @@ func (cfw *ConfigFileWatcher) handleConfigFileEvent(event fsnotify.Event) error 
 		slog.Debug("Configuration file removed", "path", event.Name)
 		// Clear the cache when config is removed
 		cfw.cache.Clear()
-		select {
-		case cfw.configChangeNotify <- struct{}{}:
-		default:
-		}
-		return fmt.Errorf("configuration file removed")
+		// Keep watching: StartWatching re-watches the file if it was replaced
+		// (an editor saving by rename), or watches the folders until it returns.
 	}
 
 	// Debounce: reset the timer so only the last event in a burst fires.
@@ -378,7 +374,6 @@ func (cfw *ConfigFileWatcher) handleConfigFileEvent(event fsnotify.Event) error 
 		}
 	})
 	cfw.debounceMu.Unlock()
-	return nil
 }
 
 // resolveSymlink resolves a symlink to its target file path
