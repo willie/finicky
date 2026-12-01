@@ -50,6 +50,7 @@ fi
     export CGO_LDFLAGS="-mmacosx-version-min=12.0"
 
     cd apps/finicky
+    rm -rf build/${APP_NAME}
     mkdir -p build/${APP_NAME}/Contents/MacOS
     mkdir -p build/${APP_NAME}/Contents/Resources
     go build -C src \
@@ -62,7 +63,17 @@ fi
 
 # Copy static assets
 cp packages/config-api/dist/finicky.d.ts apps/finicky/build/${APP_NAME}/Contents/Resources/finicky.d.ts
-cp -r apps/finicky/assets/* apps/finicky/build/${APP_NAME}/Contents/
+# template-icon.pdf stays out: it is the source for create-icons.sh, and a loose
+# file in Contents/ makes the bundle unsignable.
+cp -r apps/finicky/assets/Info.plist apps/finicky/assets/Resources apps/finicky/build/${APP_NAME}/Contents/
+
+# Sign local builds with a stable identity. macOS keys privacy grants (e.g. Full
+# Disk Access, needed to read Chrome's profile list) to the signature; Go's
+# default ad-hoc signature changes every build, so each rebuild would lose them.
+# CI builds are signed later with Developer ID.
+if [ -z "$CI" ]; then
+    codesign --force --sign "${CODESIGN_IDENTITY:-Apple Development: willieabrams (SK7T8RBC64)}" apps/finicky/build/${APP_NAME}
+fi
 
 # Only replace existing app if not in CI (BUILD_TARGET_ARCH not set)
 if [ -z "$BUILD_TARGET_ARCH" ]; then
